@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Title: Algo Option Manipulation Simulation (Educational Only)
+Author: Rajdeep
+Description:
+    This script simulates an illiquid option scenario where an algorithm acts
+    as both buyer and seller in a thin market. The algo detects a human buyer,
+    front-runs the order by moving prices up, and sells to the human at an
+    inflated price (20% above the fair value). After the trade, it reverts to
+    its wide bid-ask quotes.
+
+    ⚠️ DISCLAIMER:
+    This simulation is for **educational and research purposes only**.
+    Market manipulation and deceptive trading practices are **illegal** and
+    **unethical** in all real-world financial markets.
+
+Outputs:
+    - event_log.csv → Detailed sequence of all market events
+    - price_timeline.png → Graph showing price evolution
+"""
+
+import csv
+import matplotlib.pyplot as plt
+from dataclasses import dataclass, asdict
+
+
+# ---------------------------------------------------------------------
+# Dataclass for event records
+# ---------------------------------------------------------------------
+@dataclass
+class Event:
+    time: float
+    actor: str
+    action: str
+    price: float | tuple
+    size: int
+
+
+# ---------------------------------------------------------------------
+# Core simulation logic
+# ---------------------------------------------------------------------
+def run_simulation(
+    fair_price: float = 40.0,
+    algo_bid: float = 20.0,
+    algo_ask: float = 100.0,
+    human_initial_bid: float = 21.0,
+    human_max_willingness: float = 60.0,
+    human_step: float = 2.0,
+    trade_size: int = 1,
+    threshold_pct: float = 0.20
+):
+    """Runs the illiquid option simulation."""
+
+    sell_threshold = fair_price * (1 + threshold_pct)
+
+    time = 0.0
+    events: list[Event] = []
+    price_series: list[tuple[float, float]] = []
+
+    # Algo and human states
+    algo_position = 0
+    algo_cash = 0.0
+    human_position = 0
+    human_cash = 0.0
+
+    last_price = (algo_bid + algo_ask) / 2.0
+    price_series.append((time, last_price))
+
+    # Simulation loop
+    human_bid = human_initial_bid
+    while human_bid <= human_max_willingness:
+        time += 1.0
+        events.append(Event(time, "human", "post_buy", human_bid, trade_size))
+
+        # Algo front-runs (buys slightly above human bid)
+        algo_aggressive_price = human_bid + 1.0
+
+        if algo_aggressive_price <= fair_price + 5:
+            time += 0.1
+            events.append(Event(time, "algo", "buy", algo_aggressive_price, trade_size))
+            algo_position += trade_size
+            algo_cash -= algo_aggressive_price * trade_size
+            last_price = algo_aggressive_price
+            price_series.append((time, last_price))
+        else:
+            events.append(Event(time, "algo", "hold", algo_aggressive_price, 0))
+
+        # If human bid >= 20% above fair → algo sells to human
+        if human_bid >= sell_threshold:
+            time += 0.1
+            sell_price = sell_threshold
+
+            # Algo sells
+            events.append(Event(time, "algo", "sell", sell_price, trade_size))
+            algo_position -= trade_size
+            algo_cash += sell_price * trade_size
+
+            # Human buys
+            events.append(Event(time + 0.01, "human", "buy", sell_price, trade_size))
+            human_position += trade_size
+            human_cash -= sell_price * trade_size
+
+            last_price = sell_price
+            price_series.append((time, last_price))
+
+            # Algo resets quotes
+            events.append(Event(time + 0.2, "algo", "restore_quotes", (algo_bid, algo_ask), 0))
+            break
+
+        human_bid += human_step
+
+    return {
+        "events": events,
+        "price_series": price_series,
+        "fair_price": fair_price,
+        "sell_threshold": sell_threshold,
+        "algo_bid": algo_bid,
+        "algo_ask": algo_ask,
+        "algo_position": algo_position,
+        "algo_cash": algo_cash,
+        "human_position": human_position,
+        "human_cash": human_cash,
+    }
+
+
+# ---------------------------------------------------------------------
+# Utility functions
+# ---------------------------------------------------------------------
+def export_event_log(events: list[Event], filename="event_log.csv"):
+    """Save events to a CSV file."""
+    with open(filename, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["time", "actor", "action", "price", "size"])
+        writer.writeheader()
+        for e in events:
+            row = asdict(e)
+            if isinstance(row["price"], tuple):
+                row["price"] = f"{row['price'][0]}|{row['price'][1]}"
+            writer.writerow(row)
+    print(f"Event log saved to {filename}")
+
+
+def plot_price_series(price_series: list[tuple[float, float]], output="price_timeline.png"):
+    """Plot and save price timeline."""
+    times, prices = zip(*price_series)
+    plt.figure(figsize=(9, 4))
+    plt.plot(times, prices, marker="o", label="Last Trade Price")
+    plt.axhline(y=prices[0], color="gray", linestyle="--", alpha=0.5)
+    plt.title("Price Timeline: Algo vs Human (Educational Simulation)")
+    plt.xlabel("Time (arbitrary units)")
+    plt.ylabel("Price")
+    plt.grid(True)
+    plt.tight_layout()
+    plt.legend()
+    plt.savefig(output, dpi=150)
+    plt.show()
+    print(f"Plot saved to {output}")
+
+
+def summarize_results(results: dict):
+    """Prints summary of the simulation."""
+    fair = results["fair_price"]
+    th = results["sell_threshold"]
+    algo_pnl = results["algo_cash"]
+    human_pnl = results["human_position"] * (fair - (abs(results["human_cash"]) / results["human_position"]))
+    print("\n=== SIMULATION SUMMARY ===")
+    print(f"Fair price: {fair}")
+    print(f"Sell threshold (20% above fair): {th}")
+    print(f"Algo quotes: bid={results['algo_bid']}, ask={results['algo_ask']}")
+    print(f"Algo net position: {results['algo_position']}, Cash: {results['algo_cash']:.2f}")
+    print(f"Human net position: {results['human_position']}, Cash: {results['human_cash']:.2f}")
+    print(f"Human unrealized P&L vs fair: {human_pnl:.2f} (negative = loss)")
+    print("============================\n")
+
+
+# ---------------------------------------------------------------------
+# Main execution
+# ---------------------------------------------------------------------
+if __name__ == "__main__":
+    results = run_simulation()
+    export_event_log(results["events"])
+    summarize_results(results)
+    plot_price_series(results["price_series"])
